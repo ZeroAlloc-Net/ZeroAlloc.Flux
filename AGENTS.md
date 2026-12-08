@@ -16,7 +16,7 @@ Source-generated Flux/Redux state management for .NET and Blazor. Users write `[
 
 `global.json` pins SDK `11.0.100` with `rollForward: latestMinor`. The test projects target `net10.0` and `net11.0`, so a machine needs the .NET 10 and 11 runtimes (ASP.NET Core 10 and 11 for the Blazor tests), not only the SDK.
 
-CI job `build` in `ci.yml` (`VERSION` is the GitVersion SemVer; `dotnet tool restore` then `dotnet gitversion /showvariable SemVer`):
+CI job `build` in `ci.yml` (`VERSION` is the version in `.release-please-manifest.json` plus a `-ci.<run number>` suffix):
 
 ```bash
 dotnet restore
