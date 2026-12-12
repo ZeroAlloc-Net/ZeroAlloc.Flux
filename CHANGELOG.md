@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.2](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v2.0.1...v2.0.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** split .NET runtime packages per target framework ([adb09ca](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/commit/adb09caead664fb3ca862fc74d92099581102e1a))
+* **deps:** update dotnet packages to 10.0.16 and 11.0.1 ([bf44d39](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/commit/bf44d3946dd5321db18928e8a5197ab4aeff7e7d))
+
 ## [2.0.1](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v2.0.0...v2.0.1) (2026-11-22)
 
 
