@@ -253,9 +253,10 @@ What that means for you:
   synchronously, so `DispatchAsync` has finished all its work when it returns. You can still
   `await` it like any `ValueTask`.
 - **The token is checked once, before any reducer runs.** When it is already cancelled, no reducer
-  runs and the `ValueTask` is cancelled, so awaiting it throws `OperationCanceledException`. A
-  dispatch that has started runs every matching reducer, so an action never reaches only some of
-  the features it matches.
+  runs and the `ValueTask` is cancelled, so awaiting it throws `OperationCanceledException`.
+  Cancellation does not interrupt a dispatch that has started: after the check, every matching
+  reducer runs. A `StateChanged` subscriber that throws still stops the dispatch, with the stores
+  before it already updated.
 
 ### Generated files
 
@@ -318,7 +319,13 @@ public sealed class WeatherEffects(IDispatcher dispatcher, IWeatherClient client
         try
         {
             var forecast = await client.GetForecastAsync(city, cancellationToken);
-            await dispatcher.DispatchAsync(new WeatherLoadedAction(forecast), cancellationToken);
+            // The outcome goes out without the token: once Loading is set, it must be cleared.
+            await dispatcher.DispatchAsync(new WeatherLoadedAction(forecast));
+        }
+        catch (OperationCanceledException)
+        {
+            await dispatcher.DispatchAsync(new WeatherFailedAction("Cancelled"));
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -337,4 +344,5 @@ services.AddScoped<WeatherEffects>();
 ```
 
 The reducers stay pure: they only record that loading started, succeeded or failed. The effect
-owns the I/O, the cancellation and the error handling.
+owns the I/O, the cancellation and the error handling. Only the first dispatch takes the token: a
+cancelled load still dispatches an outcome, so `Loading` never stays set.

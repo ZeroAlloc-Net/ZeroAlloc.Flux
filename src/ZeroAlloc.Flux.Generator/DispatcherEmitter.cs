@@ -90,7 +90,7 @@ internal static class DispatcherEmitter
         sb.AppendLine();
         sb.AppendLine("    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)");
         sb.AppendLine("    {");
-        // Checked once, before any reducer: a dispatch that has started applies every matching reducer.
+        // Checked once, before any reducer: cancellation never interrupts a dispatch that has started.
         sb.AppendLine("        if (cancellationToken.IsCancellationRequested)");
         sb.AppendLine("        {");
         sb.AppendLine("            return ValueTask.FromCanceled(cancellationToken);");

@@ -36,8 +36,9 @@ public interface IDispatcher
     /// <param name="action">The action instance. Passed to each matching reducer.</param>
     /// <param name="cancellationToken">
     /// Checked once, before any reducer runs. When it is already cancelled, no reducer runs and the
-    /// returned <see cref="ValueTask"/> is cancelled. A dispatch that has started runs every matching
-    /// reducer, so the features it touches never end up with only some of them applied.
+    /// returned <see cref="ValueTask"/> is cancelled. Cancellation does not interrupt a dispatch that
+    /// has started: after the check, every matching reducer runs. A <see cref="IStore{TState}.StateChanged"/>
+    /// subscriber that throws still stops the dispatch, with the stores before it already updated.
     /// </param>
     /// <returns>
     /// A <see cref="ValueTask"/> completing when every store's <see cref="IStore{TState}.StateChanged"/>
