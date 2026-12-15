@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ZeroAlloc.Flux;
@@ -30,8 +31,14 @@ internal sealed class FluxDispatcher : IDispatcher
         }
     }
 
-    public ValueTask DispatchAsync<TAction>(TAction action)
+    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+
+    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
         if (typeof(TAction) == typeof(global::Sample.PingAction))
         {
             return DispatchAsync(Unsafe.As<TAction, global::Sample.PingAction>(ref action));

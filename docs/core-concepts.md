@@ -199,12 +199,14 @@ Console.WriteLine(cart.Value.ItemCount);
 
 ## The generated dispatcher
 
-`IDispatcher` has a single method:
+`IDispatcher` has one method to implement, and an overload without a token that passes
+`CancellationToken.None` to it:
 
 ```csharp
 public interface IDispatcher
 {
-    ValueTask DispatchAsync<TAction>(TAction action);
+    ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+    ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken);
 }
 ```
 
@@ -224,9 +226,13 @@ internal sealed class FluxDispatcher : IDispatcher
     // Several features: update each store in turn.
     public ValueTask DispatchAsync(AddItemAction action) { /* CartState, then BadgeState */ }
 
-    // The interface method picks the overload by the static type of TAction.
-    public ValueTask DispatchAsync<TAction>(TAction action)
+    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+
+    // The interface method checks the token once, then picks the overload by the static type of TAction.
+    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled(cancellationToken);
         if (typeof(TAction) == typeof(AddItemAction))
             return DispatchAsync(Unsafe.As<TAction, AddItemAction>(ref action));
         if (typeof(TAction) == typeof(ClearCartAction))
@@ -246,6 +252,10 @@ What that means for you:
 - **The `ValueTask` completes synchronously.** The generated stores run reducers and handlers
   synchronously, so `DispatchAsync` has finished all its work when it returns. You can still
   `await` it like any `ValueTask`.
+- **The token is checked once, before any reducer runs.** When it is already cancelled, no reducer
+  runs and the `ValueTask` is cancelled, so awaiting it throws `OperationCanceledException`. A
+  dispatch that has started runs every matching reducer, so an action never reaches only some of
+  the features it matches.
 
 ### Generated files
 
@@ -304,11 +314,11 @@ public sealed class WeatherEffects(IDispatcher dispatcher, IWeatherClient client
 {
     public async Task LoadAsync(string city, CancellationToken cancellationToken)
     {
-        await dispatcher.DispatchAsync(new LoadWeatherAction(city));
+        await dispatcher.DispatchAsync(new LoadWeatherAction(city), cancellationToken);
         try
         {
             var forecast = await client.GetForecastAsync(city, cancellationToken);
-            await dispatcher.DispatchAsync(new WeatherLoadedAction(forecast));
+            await dispatcher.DispatchAsync(new WeatherLoadedAction(forecast), cancellationToken);
         }
         catch (HttpRequestException ex)
         {

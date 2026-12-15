@@ -1,1 +1,2 @@
 #nullable enable
+ZeroAlloc.Flux.IDispatcher.DispatchAsync<TAction>(TAction action, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
