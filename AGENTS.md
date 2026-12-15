@@ -2,6 +2,10 @@
 
 Source-generated Flux/Redux state management for .NET and Blazor. Users write `[Feature]` state records and `[Reducer]` static methods; a Roslyn generator emits the stores, the dispatcher and `AddZeroAllocFlux`. It ships as two NuGet packages, `ZeroAlloc.Flux` (with the generator bundled inside) and `ZeroAlloc.Flux.Blazor`.
 
+## Product-line standards
+
+This repository is part of a .NET product line. Read the [product-line standards](https://github.com/MarcelRoozekrans/product-line/blob/main/standards.md) before changing anything: they hold the rules for every product, including how to build (a failing test first, the cause before a fix, build and test output before calling work done) and what may appear in commits, pull requests and issues. Build sessions do not use superpowers. This file adds what is specific to this repository.
+
 ## Layout
 
 - `src/ZeroAlloc.Flux.Generator` targets `netstandard2.0`, is not packable, and is bundled into the `ZeroAlloc.Flux` package under `analyzers/dotnet/cs` by the `IncludeGeneratorInPackage` target. `ZeroAlloc.Flux` references it with `ReferenceOutputAssembly="false"` on purpose: the generator must not run over the library itself.
