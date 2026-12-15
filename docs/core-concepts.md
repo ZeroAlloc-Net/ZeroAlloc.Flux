@@ -199,12 +199,14 @@ Console.WriteLine(cart.Value.ItemCount);
 
 ## The generated dispatcher
 
-`IDispatcher` has a single method:
+`IDispatcher` has one method to implement, and an overload without a token that passes
+`CancellationToken.None` to it:
 
 ```csharp
 public interface IDispatcher
 {
-    ValueTask DispatchAsync<TAction>(TAction action);
+    ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+    ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken);
 }
 ```
 
@@ -224,9 +226,13 @@ internal sealed class FluxDispatcher : IDispatcher
     // Several features: update each store in turn.
     public ValueTask DispatchAsync(AddItemAction action) { /* CartState, then BadgeState */ }
 
-    // The interface method picks the overload by the static type of TAction.
-    public ValueTask DispatchAsync<TAction>(TAction action)
+    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+
+    // The interface method checks the token once, then picks the overload by the static type of TAction.
+    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled(cancellationToken);
         if (typeof(TAction) == typeof(AddItemAction))
             return DispatchAsync(Unsafe.As<TAction, AddItemAction>(ref action));
         if (typeof(TAction) == typeof(ClearCartAction))
@@ -246,6 +252,11 @@ What that means for you:
 - **The `ValueTask` completes synchronously.** The generated stores run reducers and handlers
   synchronously, so `DispatchAsync` has finished all its work when it returns. You can still
   `await` it like any `ValueTask`.
+- **The token is checked once, before any reducer runs.** When it is already cancelled, no reducer
+  runs and the `ValueTask` is cancelled, so awaiting it throws `OperationCanceledException`.
+  Cancellation does not interrupt a dispatch that has started: after the check, every matching
+  reducer runs. A `StateChanged` subscriber that throws still stops the dispatch, with the stores
+  before it already updated.
 
 ### Generated files
 
@@ -304,11 +315,17 @@ public sealed class WeatherEffects(IDispatcher dispatcher, IWeatherClient client
 {
     public async Task LoadAsync(string city, CancellationToken cancellationToken)
     {
-        await dispatcher.DispatchAsync(new LoadWeatherAction(city));
+        await dispatcher.DispatchAsync(new LoadWeatherAction(city), cancellationToken);
         try
         {
             var forecast = await client.GetForecastAsync(city, cancellationToken);
+            // The outcome goes out without the token: once Loading is set, it must be cleared.
             await dispatcher.DispatchAsync(new WeatherLoadedAction(forecast));
+        }
+        catch (OperationCanceledException)
+        {
+            await dispatcher.DispatchAsync(new WeatherFailedAction("Cancelled"));
+            throw;
         }
         catch (HttpRequestException ex)
         {
@@ -327,4 +344,5 @@ services.AddScoped<WeatherEffects>();
 ```
 
 The reducers stay pure: they only record that loading started, succeeded or failed. The effect
-owns the I/O, the cancellation and the error handling.
+owns the I/O, the cancellation and the error handling. Only the first dispatch takes the token: a
+cancelled load still dispatches an outcome, so `Loading` never stays set.

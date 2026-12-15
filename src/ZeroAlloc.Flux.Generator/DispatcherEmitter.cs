@@ -8,8 +8,9 @@ namespace ZeroAlloc.Flux.Generator;
 /// <summary>
 /// Emits the single <c>FluxDispatcher : IDispatcher</c> class. One concrete
 /// <c>DispatchAsync(TAction)</c> overload is generated per unique action type discovered
-/// across all reducers; the open generic <c>DispatchAsync&lt;TAction&gt;</c> overload acts
-/// as a silent no-op fallback so unknown actions don't blow up at runtime.
+/// across all reducers; the open generic <c>DispatchAsync&lt;TAction&gt;</c> overloads check the
+/// cancellation token once, then route to it, and act as a silent no-op fallback so unknown
+/// actions don't blow up at runtime.
 /// </summary>
 /// <remarks>
 /// Fan-out strategy per concrete overload:
@@ -40,6 +41,7 @@ internal static class DispatcherEmitter
         sb.AppendLine("#nullable enable");
         sb.AppendLine("using System;");
         sb.AppendLine("using System.Runtime.CompilerServices;");
+        sb.AppendLine("using System.Threading;");
         sb.AppendLine("using System.Threading.Tasks;");
         sb.AppendLine("using Microsoft.Extensions.DependencyInjection;");
         sb.AppendLine("using ZeroAlloc.Flux;");
@@ -84,8 +86,15 @@ internal static class DispatcherEmitter
         // call (all other branches are dead code with constant-false guards). Reinterpret-cast
         // through Unsafe.As avoids any copy/boxing of the action payload.
         sb.AppendLine();
-        sb.AppendLine("    public ValueTask DispatchAsync<TAction>(TAction action)");
+        sb.AppendLine("    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);");
+        sb.AppendLine();
+        sb.AppendLine("    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)");
         sb.AppendLine("    {");
+        // Checked once, before any reducer: cancellation never interrupts a dispatch that has started.
+        sb.AppendLine("        if (cancellationToken.IsCancellationRequested)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            return ValueTask.FromCanceled(cancellationToken);");
+        sb.AppendLine("        }");
         foreach (var actionFqn in actionOrder)
         {
             sb.Append("        if (typeof(TAction) == typeof(").Append(actionFqn).AppendLine("))");
