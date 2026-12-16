@@ -116,4 +116,21 @@ public sealed class StoreLifetimeTests
         Assert.Equal(1, counter.Created);
         Assert.Equal(5, root.GetRequiredService<IStore<BadgeCountState>>().Value.Count);
     }
+
+    [Theory]
+    [InlineData(ServiceLifetime.Scoped)]
+    [InlineData(ServiceLifetime.Singleton)]
+    [InlineData(ServiceLifetime.Transient)]
+    public void DispatcherDescriptor_IsATypeRegistration_ForEveryLifetime(ServiceLifetime lifetime)
+    {
+        // Consumers inspect and decorate descriptors: ImplementationType must stay set.
+        var services = new ServiceCollection();
+        services.AddZeroAllocFlux(lifetime);
+
+        var descriptor = Assert.Single(services, d => d.ServiceType == typeof(IDispatcher));
+
+        Assert.NotNull(descriptor.ImplementationType);
+        Assert.Null(descriptor.ImplementationFactory);
+        Assert.Equal(lifetime, descriptor.Lifetime);
+    }
 }

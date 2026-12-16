@@ -15,7 +15,7 @@ public static class FluxServiceCollectionExtensions
     {
         services.Add(new ServiceDescriptor(
             typeof(IDispatcher),
-            sp => new FluxDispatcher(sp, cacheStores: lifetime != ServiceLifetime.Transient),
+            lifetime == ServiceLifetime.Transient ? typeof(FluxTransientDispatcher) : typeof(FluxDispatcher),
             lifetime));
 
         services.Add(new ServiceDescriptor(

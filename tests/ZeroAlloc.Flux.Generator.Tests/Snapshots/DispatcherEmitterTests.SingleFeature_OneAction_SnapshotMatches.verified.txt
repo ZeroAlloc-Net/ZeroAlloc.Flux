@@ -12,12 +12,10 @@ namespace ZeroAlloc.Flux.Generated;
 internal sealed class FluxDispatcher : IDispatcher
 {
     private readonly IServiceProvider _sp;
-    private readonly bool _cacheStores;
 
-    public FluxDispatcher(IServiceProvider sp, bool cacheStores)
+    public FluxDispatcher(IServiceProvider sp)
     {
         _sp = sp;
-        _cacheStores = cacheStores;
     }
 
     public ValueTask DispatchAsync(global::Sample.IncrementAction action)
@@ -28,16 +26,45 @@ internal sealed class FluxDispatcher : IDispatcher
     private Store_Sample_CounterState? _Store_Sample_CounterState;
 
     private Store_Sample_CounterState GetStore_Sample_CounterState()
-    {
-        if (_cacheStores)
-        {
-            return _Store_Sample_CounterState ??= ResolveStore_Sample_CounterState();
-        }
+        => _Store_Sample_CounterState ??= (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
 
-        return ResolveStore_Sample_CounterState();
+    private static async ValueTask Fault(Exception exception)
+    {
+        await ValueTask.CompletedTask.ConfigureAwait(false);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
     }
 
-    private Store_Sample_CounterState ResolveStore_Sample_CounterState()
+    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+
+    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+        if (typeof(TAction) == typeof(global::Sample.IncrementAction))
+        {
+            return DispatchAsync(Unsafe.As<TAction, global::Sample.IncrementAction>(ref action));
+        }
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class FluxTransientDispatcher : IDispatcher
+{
+    private readonly IServiceProvider _sp;
+
+    public FluxTransientDispatcher(IServiceProvider sp)
+    {
+        _sp = sp;
+    }
+
+    public ValueTask DispatchAsync(global::Sample.IncrementAction action)
+    {
+        return GetStore_Sample_CounterState().UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.On(s, a));
+    }
+
+    private Store_Sample_CounterState GetStore_Sample_CounterState()
         => (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
 
     private static async ValueTask Fault(Exception exception)

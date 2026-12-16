@@ -266,8 +266,11 @@ internal static class StoreEmitter
         if (atomic is not null)
         {
             sb.AppendLine("            // This state is a single field of a primitive no wider than a pointer, or of a");
-            sb.AppendLine("            // reference type. A read of such a field is atomic on every platform");
-            sb.AppendLine("            // (ECMA-335 I.12.6.6), so it cannot tear, and Volatile.Read is an acquire, so it");
+            sb.AppendLine("            // reference type. dotnet/runtime docs/design/specs/Memory-model.md, Atomic memory");
+            sb.AppendLine("            // accesses: \"Memory accesses to properly aligned data of primitive and Enum types");
+            sb.AppendLine("            // with size up to the platform pointer size are always atomic\" and \"Managed");
+            sb.AppendLine("            // references are always aligned to their size on the given platform and accesses");
+            sb.AppendLine("            // are atomic.\" So it cannot tear, and Volatile.Read is an acquire, so it");
             sb.AppendLine("            // also sees what the writer did before it published the state. Size alone does");
             sb.AppendLine("            // not make a state safe: two ints are eight bytes but two fields, which the");
             sb.AppendLine("            // runtime may copy as two loads, so only this shape skips the sequence lock below.");

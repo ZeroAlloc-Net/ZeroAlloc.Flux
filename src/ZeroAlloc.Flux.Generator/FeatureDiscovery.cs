@@ -119,8 +119,10 @@ internal static class FeatureDiscovery
     /// <summary>
     /// The type a struct store can read its state as with one atomic load, or <see langword="null"/>.
     /// The state must be a single instance field, of a primitive no wider than a pointer or of a
-    /// reference type. ECMA-335 I.12.6.6 guarantees that a read of a naturally aligned primitive of
-    /// at most the native word size is atomic, and a reference read is always atomic. A struct of
+    /// reference type. dotnet/runtime docs/design/specs/Memory-model.md guarantees that "memory accesses to
+    /// properly aligned data of primitive and Enum types with size up to the platform pointer size
+    /// are always atomic", and that "managed references are always aligned to their size on the
+    /// given platform and accesses are atomic". A struct of
     /// two ints is as wide as a pointer on a 64-bit platform but is two fields, so it is not one
     /// load. A long, a double or a decimal is not atomic on a 32-bit platform. Any other struct
     /// field, even a struct that wraps one int, is not matched: only the primitives are proven.

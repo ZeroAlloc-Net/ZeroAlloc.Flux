@@ -19,7 +19,7 @@ namespace ZeroAlloc.Flux.Generator;
 /// the container. That equals resolving every time only when the container returns the same store
 /// each time, which holds for the Scoped and Singleton lifetimes <c>AddZeroAllocFlux</c> registers
 /// the dispatcher and its stores with, because a dispatcher is never longer-lived than its stores.
-/// A Transient registration gives a new store per resolve, so the dispatcher registered with it
+/// A Transient registration gives a new store per resolve, so a second class, <c>FluxTransientDispatcher</c>,
 /// keeps resolving per dispatch, see <c>ServiceCollectionExtensionsEmitter</c>.
 /// <para>
 /// Fan-out strategy per concrete overload:
@@ -39,8 +39,11 @@ namespace ZeroAlloc.Flux.Generator;
 /// </remarks>
 internal static class DispatcherEmitter
 {
-    /// <summary>The single class name the dispatcher always emits as.</summary>
+    /// <summary>The class name of the dispatcher that keeps the stores it resolves.</summary>
     public const string DispatcherClassName = "FluxDispatcher";
+
+    /// <summary>The class name of the dispatcher registered Transient, which resolves per dispatch.</summary>
+    public const string TransientDispatcherClassName = "FluxTransientDispatcher";
 
     /// <summary>
     /// Renders the full <c>.cs</c> file source for <see cref="DispatcherClassName"/>.
@@ -61,17 +64,6 @@ internal static class DispatcherEmitter
         sb.AppendLine();
         sb.Append("namespace ").Append(StoreEmitter.GeneratedNamespace).AppendLine(";");
         sb.AppendLine();
-        sb.Append("internal sealed class ").Append(DispatcherClassName).AppendLine(" : IDispatcher");
-        sb.AppendLine("{");
-        sb.AppendLine("    private readonly IServiceProvider _sp;");
-        sb.AppendLine("    private readonly bool _cacheStores;");
-        sb.AppendLine();
-        sb.Append("    public ").Append(DispatcherClassName).AppendLine("(IServiceProvider sp, bool cacheStores)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        _sp = sp;");
-        sb.AppendLine("        _cacheStores = cacheStores;");
-        sb.AppendLine("    }");
-
         // Map action type FQN -> list of reducers that consume it (preserving declaration order).
         var byAction = new Dictionary<string, List<ReducerInfo>>(StringComparer.Ordinal);
         var actionOrder = new List<string>();
@@ -90,6 +82,32 @@ internal static class DispatcherEmitter
         var featureByState = new Dictionary<string, FeatureInfo>(StringComparer.Ordinal);
         foreach (var f in features) featureByState[f.FullyQualifiedName] = f;
 
+        // Two classes from one body: the one a Scoped or Singleton registration uses keeps the stores
+        // it resolves, the one a Transient registration uses resolves per dispatch. Choosing the
+        // class by lifetime keeps the registration a plain type registration.
+        EmitClass(sb, DispatcherClassName, cacheStores: true, actionOrder, byAction, featureByState);
+        sb.AppendLine();
+        EmitClass(sb, TransientDispatcherClassName, cacheStores: false, actionOrder, byAction, featureByState);
+        return sb.ToString();
+    }
+
+    private static void EmitClass(
+        StringBuilder sb,
+        string className,
+        bool cacheStores,
+        List<string> actionOrder,
+        Dictionary<string, List<ReducerInfo>> byAction,
+        Dictionary<string, FeatureInfo> featureByState)
+    {
+        sb.Append("internal sealed class ").Append(className).AppendLine(" : IDispatcher");
+        sb.AppendLine("{");
+        sb.AppendLine("    private readonly IServiceProvider _sp;");
+        sb.AppendLine();
+        sb.Append("    public ").Append(className).AppendLine("(IServiceProvider sp)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        _sp = sp;");
+        sb.AppendLine("    }");
+
         var usedStores = new List<FeatureInfo>();
         var usedStoreNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var actionFqn in actionOrder)
@@ -101,7 +119,7 @@ internal static class DispatcherEmitter
         foreach (var feature in usedStores)
         {
             sb.AppendLine();
-            EmitStoreAccessor(sb, feature);
+            EmitStoreAccessor(sb, feature, cacheStores);
         }
 
         sb.AppendLine();
@@ -132,8 +150,8 @@ internal static class DispatcherEmitter
         sb.AppendLine("    }");
 
         sb.AppendLine("}");
-        return sb.ToString();
     }
+
 
     private static void EmitConcreteOverload(
         StringBuilder sb,
@@ -215,25 +233,22 @@ internal static class DispatcherEmitter
     /// was registered Transient it is not kept, see the class remarks. The field holds the same
     /// instance whichever thread fills it, so two threads racing to fill it is harmless.
     /// </summary>
-    private static void EmitStoreAccessor(StringBuilder sb, FeatureInfo feature)
+    private static void EmitStoreAccessor(StringBuilder sb, FeatureInfo feature, bool cacheStores)
     {
         var storeClass = feature.StoreClassName;
+        var resolve = "(" + storeClass + ")_sp.GetRequiredService<IStore<" + feature.FullyQualifiedName + ">>()";
+        if (!cacheStores)
+        {
+            sb.Append("    private ").Append(storeClass).Append(' ').Append(AccessorName(feature)).AppendLine("()");
+            sb.Append("        => ").Append(resolve).AppendLine(";");
+            return;
+        }
+
         var field = "_" + storeClass;
         sb.Append("    private ").Append(storeClass).Append("? ").Append(field).AppendLine(";");
         sb.AppendLine();
         sb.Append("    private ").Append(storeClass).Append(' ').Append(AccessorName(feature)).AppendLine("()");
-        sb.AppendLine("    {");
-        sb.AppendLine("        if (_cacheStores)");
-        sb.AppendLine("        {");
-        sb.Append("            return ").Append(field).Append(" ??= Resolve").Append(storeClass).AppendLine("();");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.Append("        return Resolve").Append(storeClass).AppendLine("();");
-        sb.AppendLine("    }");
-        sb.AppendLine();
-        sb.Append("    private ").Append(storeClass).Append(" Resolve").Append(storeClass).AppendLine("()");
-        sb.Append("        => (").Append(storeClass).Append(")_sp.GetRequiredService<IStore<")
-          .Append(feature.FullyQualifiedName).AppendLine(">>();");
+        sb.Append("        => ").Append(field).Append(" ??= ").Append(resolve).AppendLine(";");
     }
 
     /// <summary>

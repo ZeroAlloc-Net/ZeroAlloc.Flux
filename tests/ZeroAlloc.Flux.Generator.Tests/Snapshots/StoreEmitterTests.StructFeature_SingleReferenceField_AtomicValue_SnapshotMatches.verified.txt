@@ -23,8 +23,11 @@ internal sealed class Store_Sample_HolderState : IStore<global::Sample.HolderSta
         get
         {
             // This state is a single field of a primitive no wider than a pointer, or of a
-            // reference type. A read of such a field is atomic on every platform
-            // (ECMA-335 I.12.6.6), so it cannot tear, and Volatile.Read is an acquire, so it
+            // reference type. dotnet/runtime docs/design/specs/Memory-model.md, Atomic memory
+            // accesses: "Memory accesses to properly aligned data of primitive and Enum types
+            // with size up to the platform pointer size are always atomic" and "Managed
+            // references are always aligned to their size on the given platform and accesses
+            // are atomic." So it cannot tear, and Volatile.Read is an acquire, so it
             // also sees what the writer did before it published the state. Size alone does
             // not make a state safe: two ints are eight bytes but two fields, which the
             // runtime may copy as two loads, so only this shape skips the sequence lock below.
