@@ -42,8 +42,13 @@ internal static class ServiceCollectionExtensionsEmitter
         sb.AppendLine("        this IServiceCollection services,");
         sb.AppendLine("        ServiceLifetime lifetime = ServiceLifetime.Scoped)");
         sb.AppendLine("    {");
-        sb.Append("        services.Add(new ServiceDescriptor(typeof(IDispatcher), typeof(")
-          .Append(DispatcherEmitter.DispatcherClassName).AppendLine("), lifetime));");
+        // The dispatcher keeps the stores it resolves, which is only equivalent to resolving each
+        // time when a resolve returns the same store: not for Transient, which gives a new one.
+        sb.AppendLine("        services.Add(new ServiceDescriptor(");
+        sb.AppendLine("            typeof(IDispatcher),");
+        sb.Append("            sp => new ").Append(DispatcherEmitter.DispatcherClassName)
+          .AppendLine("(sp, cacheStores: lifetime != ServiceLifetime.Transient),");
+        sb.AppendLine("            lifetime));");
 
         foreach (var feature in features)
         {

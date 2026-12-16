@@ -111,8 +111,60 @@ internal static class FeatureDiscovery
             HintNames.ForFeature(type),
             StoreEmitter.GetStoreClassName(type),
             canGenerate,
+            isStruct ? AtomicValueTypeOf(type) : null,
             LocationInfo.From(SourceLocations.Of(type)),
             new EquatableArray<DiagnosticInfo>(diagnostics.ToImmutable()));
+    }
+
+    /// <summary>
+    /// The type a struct store can read its state as with one atomic load, or <see langword="null"/>.
+    /// The state must be a single instance field, of a primitive no wider than a pointer or of a
+    /// reference type. ECMA-335 I.12.6.6 guarantees that a read of a naturally aligned primitive of
+    /// at most the native word size is atomic, and a reference read is always atomic. A struct of
+    /// two ints is as wide as a pointer on a 64-bit platform but is two fields, so it is not one
+    /// load. A long, a double or a decimal is not atomic on a 32-bit platform. Any other struct
+    /// field, even a struct that wraps one int, is not matched: only the primitives are proven.
+    /// Static and const fields are not part of the state. The store checks at run time that the
+    /// state is as wide as the field, so an explicit layout that pads it falls back too.
+    /// </summary>
+    private static string? AtomicValueTypeOf(INamedTypeSymbol type)
+    {
+        IFieldSymbol? only = null;
+        foreach (var member in type.GetMembers())
+        {
+            if (member is not IFieldSymbol { IsStatic: false, IsConst: false } field) continue;
+            if (only is not null) return null;
+            only = field;
+        }
+
+        if (only is null) return null;
+
+        var fieldType = only.Type;
+        if (fieldType is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying })
+        {
+            fieldType = underlying;
+        }
+
+        switch (fieldType.SpecialType)
+        {
+            case SpecialType.System_Boolean: return "bool";
+            case SpecialType.System_Byte: return "byte";
+            case SpecialType.System_SByte: return "sbyte";
+            case SpecialType.System_Int16: return "short";
+            case SpecialType.System_UInt16: return "ushort";
+            case SpecialType.System_Int32: return "int";
+            case SpecialType.System_UInt32: return "uint";
+            case SpecialType.System_Char: return "ushort"; // Volatile has no char overload
+            case SpecialType.System_Single: return "float";
+            case SpecialType.System_IntPtr: return "nint";
+            case SpecialType.System_UIntPtr: return "nuint";
+        }
+
+        // A reference: class, interface, delegate, array. A type parameter cannot occur, a generic
+        // feature gets no store. A Nullable of a struct is a struct, so it is not matched.
+        return fieldType.IsReferenceType && fieldType.TypeKind != TypeKind.TypeParameter
+            ? "object"
+            : null;
     }
 
     /// <summary>

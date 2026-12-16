@@ -31,6 +31,15 @@ namespace ZeroAlloc.Flux.Generator;
 /// <c>ZFLUX006</c>, it is not accessible to the rest of its assembly, <c>ZFLUX007</c>, or it has
 /// no InitialState factory and cannot be created with <c>new TState()</c>, <c>ZFLUX009</c>.
 /// </param>
+/// <param name="AtomicValueType">
+/// For a struct feature that is one instance field of a type whose reads are atomic on every
+/// supported platform, the C# keyword of the type the store reads it as: <c>bool</c>, <c>byte</c>,
+/// <c>sbyte</c>, <c>short</c>, <c>ushort</c>, <c>int</c>, <c>uint</c>, <c>float</c>,
+/// <c>nint</c> or <c>nuint</c> (a char reads as <c>ushort</c>, an enum as its underlying type), or <c>object</c> for a
+/// reference. <see langword="null"/> for every other state: a class, or a struct with several
+/// fields or a field that is wider than a pointer or not a primitive. Those keep the sequence
+/// lock, see <see cref="StoreEmitter"/>.
+/// </param>
 /// <param name="Location">The feature's identifier, where <c>ZFLUX008</c> is reported.</param>
 /// <param name="Diagnostics">
 /// ZFLUX004 to ZFLUX007 and ZFLUX009 for this feature, found when it was built.
@@ -44,5 +53,6 @@ internal sealed record FeatureInfo(
     string HintName,
     string StoreClassName,
     bool CanGenerate,
+    string? AtomicValueType,
     LocationInfo? Location,
     EquatableArray<DiagnosticInfo> Diagnostics);

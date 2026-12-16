@@ -13,7 +13,10 @@ public static class FluxServiceCollectionExtensions
         this IServiceCollection services,
         ServiceLifetime lifetime = ServiceLifetime.Scoped)
     {
-        services.Add(new ServiceDescriptor(typeof(IDispatcher), typeof(FluxDispatcher), lifetime));
+        services.Add(new ServiceDescriptor(
+            typeof(IDispatcher),
+            sp => new FluxDispatcher(sp, cacheStores: lifetime != ServiceLifetime.Transient),
+            lifetime));
 
         services.Add(new ServiceDescriptor(
             typeof(IStore<global::Sample.CounterState>),

@@ -22,6 +22,18 @@ internal sealed class Store_Sample_ConfiguredState : IStore<global::Sample.Confi
     {
         get
         {
+            // This state is a single field of a primitive no wider than a pointer, or of a
+            // reference type. A read of such a field is atomic on every platform
+            // (ECMA-335 I.12.6.6), so it cannot tear, and Volatile.Read is an acquire, so it
+            // also sees what the writer did before it published the state. Size alone does
+            // not make a state safe: two ints are eight bytes but two fields, which the
+            // runtime may copy as two loads, so only this shape skips the sequence lock below.
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<global::Sample.ConfiguredState>() == System.Runtime.CompilerServices.Unsafe.SizeOf<int>())
+            {
+                var raw = System.Threading.Volatile.Read(ref System.Runtime.CompilerServices.Unsafe.As<global::Sample.ConfiguredState, int>(ref _state));
+                return System.Runtime.CompilerServices.Unsafe.As<int, global::Sample.ConfiguredState>(ref raw);
+            }
+
             // A struct wider than a pointer is copied field by field, so a copy that races a
             // writer can mix two states. Retry until the same even version is seen on both
             // sides of the copy: then no writer ran during it. Ordering: the first
@@ -53,20 +65,37 @@ internal sealed class Store_Sample_ConfiguredState : IStore<global::Sample.Confi
         TAction action,
         Func<global::Sample.ConfiguredState, TAction, global::Sample.ConfiguredState> reducer)
     {
+        Update(action, reducer);
+        return ValueTask.CompletedTask;
+    }
+
+    internal void Update<TAction>(
+        TAction action,
+        Func<global::Sample.ConfiguredState, TAction, global::Sample.ConfiguredState> reducer)
+    {
         global::Sample.ConfiguredState newState;
         lock (_lock)
         {
             newState = reducer(_state, action);
-            // Only writers change _version, and they hold _lock, so the plain read of it is
-            // current. Interlocked.Increment is a full fence: the state stores below cannot
-            // move above the odd version. Volatile.Write is a release: they cannot move below
-            // the even version either. A reader therefore never sees an even version around a
-            // partly written state.
-            System.Threading.Interlocked.Increment(ref _version);
-            _state = newState;
-            System.Threading.Volatile.Write(ref _version, _version + 1);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<global::Sample.ConfiguredState>() == System.Runtime.CompilerServices.Unsafe.SizeOf<int>())
+            {
+                // One aligned store of the whole state: a reader sees the old or the new
+                // state. The release makes the reducer's writes visible before the state.
+                System.Threading.Volatile.Write(ref System.Runtime.CompilerServices.Unsafe.As<global::Sample.ConfiguredState, int>(ref _state),
+                    System.Runtime.CompilerServices.Unsafe.As<global::Sample.ConfiguredState, int>(ref newState));
+            }
+            else
+            {
+                // Only writers change _version, and they hold _lock, so the plain read of it is
+                // current. Interlocked.Increment is a full fence: the state stores below cannot
+                // move above the odd version. Volatile.Write is a release: they cannot move below
+                // the even version either. A reader therefore never sees an even version around a
+                // partly written state.
+                System.Threading.Interlocked.Increment(ref _version);
+                _state = newState;
+                System.Threading.Volatile.Write(ref _version, _version + 1);
+            }
         }
         StateChanged?.Invoke(newState);
-        return ValueTask.CompletedTask;
     }
 }
