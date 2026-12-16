@@ -183,6 +183,48 @@ public sealed class StoreEmitterTests
         Assert.Null(features.Single().AtomicValueType);
     }
 
+    // A packed struct has a smaller alignment than its field, so the field can sit at an address
+    // that is not a multiple of its width, and a read of it is then not atomic.
+    [Theory]
+    [InlineData("Pack = 1", "int")]
+    [InlineData("Pack = 2", "nint")]
+    [InlineData("Pack = 1", "object")]
+    [InlineData("Pack = 8", "int")]
+    public void StructFeature_Packed_KeepsSequenceLock(string pack, string fieldType)
+    {
+        var source = $$"""
+            using System.Runtime.InteropServices;
+            using ZeroAlloc.Flux;
+            namespace Sample;
+
+            [Feature]
+            [StructLayout(LayoutKind.Sequential, {{pack}})]
+            public readonly partial record struct S({{fieldType}} Field);
+            """;
+
+        var (features, _, _) = Discovery.Run(source);
+
+        Assert.Null(features.Single().AtomicValueType);
+    }
+
+    [Fact]
+    public void StructFeature_SequentialLayoutWithoutPack_KeepsTheFastPath()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+            using ZeroAlloc.Flux;
+            namespace Sample;
+
+            [Feature]
+            [StructLayout(LayoutKind.Sequential)]
+            public readonly partial record struct S(int Field);
+            """;
+
+        var (features, _, _) = Discovery.Run(source);
+
+        Assert.Equal("int", features.Single().AtomicValueType, StringComparer.Ordinal);
+    }
+
     [Fact]
     public void StructFeature_StaticFields_AreIgnored()
     {

@@ -124,11 +124,14 @@ internal static class FeatureDiscovery
     /// two ints is as wide as a pointer on a 64-bit platform but is two fields, so it is not one
     /// load. A long, a double or a decimal is not atomic on a 32-bit platform. Any other struct
     /// field, even a struct that wraps one int, is not matched: only the primitives are proven.
+    /// A struct with a <c>StructLayout.Pack</c> is not matched, see <see cref="HasPackedLayout"/>.
     /// Static and const fields are not part of the state. The store checks at run time that the
     /// state is as wide as the field, so an explicit layout that pads it falls back too.
     /// </summary>
     private static string? AtomicValueTypeOf(INamedTypeSymbol type)
     {
+        if (HasPackedLayout(type)) return null;
+
         IFieldSymbol? only = null;
         foreach (var member in type.GetMembers())
         {
@@ -165,6 +168,39 @@ internal static class FeatureDiscovery
         return fieldType.IsReferenceType && fieldType.TypeKind != TypeKind.TypeParameter
             ? "object"
             : null;
+    }
+
+    /// <summary>
+    /// Whether the struct sets <c>StructLayout.Pack</c>. Packing lowers the struct's alignment
+    /// below the width of its field, so the field can sit at an address that is not a multiple
+    /// of its width, and a read of it is no longer atomic. Any <c>Pack</c> is treated as packed:
+    /// a pack at least as wide as the field is harmless, but nobody sets one for a one-field
+    /// state, so the exact comparison is not worth the code.
+    /// </summary>
+    private static bool HasPackedLayout(INamedTypeSymbol type)
+    {
+        foreach (var attribute in type.GetAttributes())
+        {
+            if (!string.Equals(
+                    attribute.AttributeClass?.ToDisplayString(),
+                    "System.Runtime.InteropServices.StructLayoutAttribute",
+                    System.StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var named in attribute.NamedArguments)
+            {
+                if (string.Equals(named.Key, "Pack", System.StringComparison.Ordinal)
+                    && named.Value.Value is int pack
+                    && pack != 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

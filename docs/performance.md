@@ -68,7 +68,10 @@ The stores are safe for concurrent dispatch and reads without allocating:
   one) or of a reference type is read with one volatile load, which cannot tear. Every other state
   is read through a sequence lock: a read that races a write retries until it copies a whole state.
   Size alone does not qualify a state: two `int` fields are as wide as a pointer, but the runtime
-  may copy them as two loads. A single `long` or `double` is not atomic on a 32-bit platform.
+  may copy them as two loads. A single `long`, `ulong`, `double` or `decimal` is not atomic on a
+  32-bit platform, so it keeps the sequence lock on every platform. So does a state that sets
+  `StructLayout.Pack`, and one whose size differs from its field, for example through
+  `StructLayout.Size`.
 - A record class feature is swapped with a compare-and-swap, and read as a single reference.
 
 `ConcurrencyTests` in `tests/ZeroAlloc.Flux.Tests` dispatches from eight threads at once and checks
