@@ -20,14 +20,71 @@ internal sealed class FluxDispatcher : IDispatcher
 
     public ValueTask DispatchAsync(global::Sample.IncrementAction action)
     {
-        var store_CounterState = (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
-        return store_CounterState.UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnInc(s, a));
+        return GetStore_Sample_CounterState().UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnInc(s, a));
     }
 
     public ValueTask DispatchAsync(global::Sample.DecrementAction action)
     {
-        var store_CounterState = (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
-        return store_CounterState.UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnDec(s, a));
+        return GetStore_Sample_CounterState().UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnDec(s, a));
+    }
+
+    private Store_Sample_CounterState? _Store_Sample_CounterState;
+
+    private Store_Sample_CounterState GetStore_Sample_CounterState()
+        => _Store_Sample_CounterState ??= (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
+
+    private static async ValueTask Fault(Exception exception)
+    {
+        await ValueTask.CompletedTask.ConfigureAwait(false);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
+    }
+
+    public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
+
+    public ValueTask DispatchAsync<TAction>(TAction action, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+        if (typeof(TAction) == typeof(global::Sample.IncrementAction))
+        {
+            return DispatchAsync(Unsafe.As<TAction, global::Sample.IncrementAction>(ref action));
+        }
+        if (typeof(TAction) == typeof(global::Sample.DecrementAction))
+        {
+            return DispatchAsync(Unsafe.As<TAction, global::Sample.DecrementAction>(ref action));
+        }
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class FluxTransientDispatcher : IDispatcher
+{
+    private readonly IServiceProvider _sp;
+
+    public FluxTransientDispatcher(IServiceProvider sp)
+    {
+        _sp = sp;
+    }
+
+    public ValueTask DispatchAsync(global::Sample.IncrementAction action)
+    {
+        return GetStore_Sample_CounterState().UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnInc(s, a));
+    }
+
+    public ValueTask DispatchAsync(global::Sample.DecrementAction action)
+    {
+        return GetStore_Sample_CounterState().UpdateAsync(action, static (s, a) => global::Sample.CounterReducers.OnDec(s, a));
+    }
+
+    private Store_Sample_CounterState GetStore_Sample_CounterState()
+        => (Store_Sample_CounterState)_sp.GetRequiredService<IStore<global::Sample.CounterState>>();
+
+    private static async ValueTask Fault(Exception exception)
+    {
+        await ValueTask.CompletedTask.ConfigureAwait(false);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
     }
 
     public ValueTask DispatchAsync<TAction>(TAction action) => DispatchAsync(action, CancellationToken.None);
