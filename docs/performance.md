@@ -29,6 +29,22 @@ The first five are in `tests/ZeroAlloc.Flux.Tests`, the last in `tests/ZeroAlloc
 Each test resolves `IDispatcher` and `IStore<TState>` from a container built with
 `AddZeroAllocFlux()`, the way an application calls them.
 
+## Speed against hand-written stores
+
+Same-run ratios from `benchmarks/ZeroAlloc.Flux.Benchmarks`, each against a hand-written store doing the same work, with the lowest and highest of three launches in brackets. A ratio above 1 is slower than the hand-written code. Allocations are exact and match the budgets above.
+
+| Scenario | Ratio | Allocated |
+|---|---:|---:|
+| `DispatchAsync` to one record struct feature, no subscribers | 1.17 (1.17–1.18) | 0 B |
+| `DispatchAsync` fanned out to two features, with `StateChanged` subscribers | 1.56 (1.55–1.56) | 0 B |
+| `DispatchAsync` to one record class feature | 0.92 (0.78–0.99) | 24 B, same as hand-written |
+
+The record class row is noisy: two launches sit at 0.98 to 0.99 and one at 0.78, so read it as parity.
+
+`IStore<TState>.Value` reads in about 0.45 ns and the plain field read it is compared with in under 0.05 ns. Both are below the timer's resolution, so no ratio is published for the read. There was no run of the code before the change, so these rows show the current cost and not a before and after.
+
+Machine: dedicated laptop, Intel Core i9-12900HK, Windows 11 10.0.26300, .NET SDK 11.0.101 running .NET 10.0.16, BenchmarkDotNet 0.15.8, on AC power in the high performance plan, three launches, not pinned to cores. Command: `dotnet run -c Release --project benchmarks/ZeroAlloc.Flux.Benchmarks -- --filter '*' --launchCount 3`.
+
 ## Why dispatch does not allocate
 
 - **The dispatcher is generated.** `DispatchAsync<TAction>` is a chain of `typeof(TAction) == ...`
