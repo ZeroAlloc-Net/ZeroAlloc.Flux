@@ -75,4 +75,49 @@ public sealed class GeneratedCodeCompilesTests
             }
             """);
     }
+
+    [Fact]
+    public void AtomicValueShapes_NestedGlobalAndSameStateType_Compile()
+    {
+        // Every atomic shape, a feature nested in a type, one in the global namespace, and two
+        // features with the same field type: the emitted Unsafe.As reinterpretations must compile
+        // for each. A nint, a char and an enum read as their own primitive.
+        GeneratorAssert.Compiles("""
+            using ZeroAlloc.Flux;
+
+            public enum Level : short { Low, High }
+            public sealed record Box(string Name);
+            public readonly record struct StepAction;
+
+            [Feature]
+            public readonly partial record struct GlobalState(Level Level);
+
+            namespace App
+            {
+                public static class Outer
+                {
+                    [Feature]
+                    public readonly partial record struct NestedState(nint Handle);
+                }
+
+                [Feature]
+                public readonly partial record struct CharState(char C);
+
+                [Feature]
+                public readonly partial record struct BoxState(Box? Box);
+
+                [Feature]
+                public readonly partial record struct OtherBoxState(Box? Box);
+
+                public static class Reducers
+                {
+                    [Reducer] public static GlobalState On(GlobalState s, StepAction a) => s;
+                    [Reducer] public static Outer.NestedState On(Outer.NestedState s, StepAction a) => s;
+                    [Reducer] public static CharState On(CharState s, StepAction a) => s;
+                    [Reducer] public static BoxState On(BoxState s, StepAction a) => s;
+                    [Reducer] public static OtherBoxState On(OtherBoxState s, StepAction a) => s;
+                }
+            }
+            """);
+    }
 }

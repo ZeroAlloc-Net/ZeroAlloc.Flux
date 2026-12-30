@@ -111,4 +111,67 @@ public sealed class AllocationBudgetTests
             action: () => { _ = counter.Value; },
             label: "IStore<CounterState>.Value getter");
     }
+
+    [Fact]
+    public void DispatchAsync_ClassFeature_AllocatesExactlyTheNewState()
+    {
+        // A record class feature cannot avoid allocating: every reducer returns a new instance.
+        // TallyState(int Count) is an object header (8 B), a method table pointer (8 B) and one
+        // int, rounded up to 24 B. That is the whole budget: the dispatcher, the CAS loop and the
+        // cached reducer delegate allocate nothing. The gate is at most, so the second assertion
+        // proves 24 is exact and not a loose upper bound.
+        var services = new ServiceCollection();
+        services.AddZeroAllocFlux();
+        using var sp = services.BuildServiceProvider();
+
+        var dispatcher = sp.GetRequiredService<IDispatcher>();
+        var action = new TallyAction();
+        Action dispatch = () => RequireSync(dispatcher.DispatchAsync(action));
+
+        AllocationGate.AssertBudget(24, 1000, dispatch, "DispatchAsync (TallyAction, class feature)");
+        Assert.ThrowsAny<Exception>(() => AllocationGate.AssertBudget(
+            23, 1000, dispatch, "DispatchAsync (TallyAction, class feature) at 23 B"));
+    }
+
+    [Fact]
+    public void DispatchAsync_FanOutToClassAndStructFeature_AllocatesExactlyTheNewClassState()
+    {
+        // MixedAction fans out to CounterState (struct, 0 B) and TallyState (class, 24 B for the
+        // new instance, see above). The synchronous fan-out adds nothing to that.
+        var services = new ServiceCollection();
+        services.AddZeroAllocFlux();
+        using var sp = services.BuildServiceProvider();
+
+        var dispatcher = sp.GetRequiredService<IDispatcher>();
+        var action = new MixedAction();
+        Action dispatch = () => RequireSync(dispatcher.DispatchAsync(action));
+
+        AllocationGate.AssertBudget(24, 1000, dispatch, "DispatchAsync (MixedAction, struct + class feature)");
+        Assert.ThrowsAny<Exception>(() => AllocationGate.AssertBudget(
+            23, 1000, dispatch, "DispatchAsync (MixedAction, struct + class feature) at 23 B"));
+    }
+
+    [Fact]
+    public void StoreValue_Getter_AtomicShapes_ZeroAllocation()
+    {
+        var services = new ServiceCollection();
+        services.AddZeroAllocFlux();
+        using var sp = services.BuildServiceProvider();
+        var ints = sp.GetRequiredService<IStore<AtomicIntState>>();
+        var refs = sp.GetRequiredService<IStore<AtomicRefState>>();
+        var pairs = sp.GetRequiredService<IStore<PairState>>();
+
+        AllocationGate.AssertBudget(0, 1000, () => { _ = ints.Value; }, "IStore<AtomicIntState>.Value");
+        AllocationGate.AssertBudget(0, 1000, () => { _ = refs.Value; }, "IStore<AtomicRefState>.Value");
+        AllocationGate.AssertBudget(0, 1000, () => { _ = pairs.Value; }, "IStore<PairState>.Value");
+    }
+
+    private static void RequireSync(ValueTask t)
+    {
+        if (!t.IsCompletedSuccessfully)
+        {
+            throw new InvalidOperationException(
+                "AllocationGate: DispatchAsync did not complete synchronously.");
+        }
+    }
 }

@@ -23,6 +23,14 @@ internal sealed class Store_Sample_CounterState : IStore<global::Sample.CounterS
         TAction action,
         Func<global::Sample.CounterState, TAction, global::Sample.CounterState> reducer)
     {
+        Update(action, reducer);
+        return ValueTask.CompletedTask;
+    }
+
+    internal void Update<TAction>(
+        TAction action,
+        Func<global::Sample.CounterState, TAction, global::Sample.CounterState> reducer)
+    {
         global::Sample.CounterState newState;
         while (true)
         {
@@ -36,6 +44,5 @@ internal sealed class Store_Sample_CounterState : IStore<global::Sample.CounterS
             }
         }
         StateChanged?.Invoke(newState);
-        return ValueTask.CompletedTask;
     }
 }

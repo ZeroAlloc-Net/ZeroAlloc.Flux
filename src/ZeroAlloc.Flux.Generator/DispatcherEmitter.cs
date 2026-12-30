@@ -13,21 +13,37 @@ namespace ZeroAlloc.Flux.Generator;
 /// actions don't blow up at runtime.
 /// </summary>
 /// <remarks>
+/// Stores are not injected: the dispatcher is created before them, and an effect that injects
+/// <c>IDispatcher</c> would make a cycle. Each one is resolved on first use, with
+/// <c>GetRequiredService</c>, and kept in a field of the dispatcher, so a dispatch does not walk
+/// the container. That equals resolving every time only when the container returns the same store
+/// each time, which holds for the Scoped and Singleton lifetimes <c>AddZeroAllocFlux</c> registers
+/// the dispatcher and its stores with, because a dispatcher is never longer-lived than its stores.
+/// A Transient registration gives a new store per resolve, so a second class, <c>FluxTransientDispatcher</c>,
+/// keeps resolving per dispatch, see <c>ServiceCollectionExtensionsEmitter</c>.
+/// <para>
 /// Fan-out strategy per concrete overload:
+/// </para>
 /// <list type="bullet">
 ///   <item><b>Single matching feature</b> — emit a straight-line return of
 ///         <c>store.UpdateAsync(action, static (s, a) =&gt; Reducer.On(s, a))</c>. The store
 ///         runs the reducer inside its atomic section. Pure sync, no state machine, no
-///         allocations on the happy path.</item>
-///   <item><b>Multiple matching features</b> — emit an <c>async ValueTask</c> body that
-///         awaits each store's <c>UpdateAsync</c> in declaration order. ValueTask boxes once
-///         only if a subscriber actually suspends.</item>
+///         allocations on the happy path. A throwing reducer throws out of the call.</item>
+///   <item><b>Multiple matching features</b> — emit a synchronous body that calls each store's
+///         <c>Update</c> in declaration order and returns <c>ValueTask.CompletedTask</c>. A store
+///         never suspends, so there is nothing to await. This was an <c>async</c> local, so an
+///         exception from a reducer or a subscriber came out as a faulted or canceled
+///         <c>ValueTask</c>, not as a throw, and a throw skipped the features after it. The body
+///         catches it and returns the same faulted or canceled task, see <c>Fault</c>.</item>
 /// </list>
 /// </remarks>
 internal static class DispatcherEmitter
 {
-    /// <summary>The single class name the dispatcher always emits as.</summary>
+    /// <summary>The class name of the dispatcher that keeps the stores it resolves.</summary>
     public const string DispatcherClassName = "FluxDispatcher";
+
+    /// <summary>The class name of the dispatcher registered Transient, which resolves per dispatch.</summary>
+    public const string TransientDispatcherClassName = "FluxTransientDispatcher";
 
     /// <summary>
     /// Renders the full <c>.cs</c> file source for <see cref="DispatcherClassName"/>.
@@ -48,15 +64,6 @@ internal static class DispatcherEmitter
         sb.AppendLine();
         sb.Append("namespace ").Append(StoreEmitter.GeneratedNamespace).AppendLine(";");
         sb.AppendLine();
-        sb.Append("internal sealed class ").Append(DispatcherClassName).AppendLine(" : IDispatcher");
-        sb.AppendLine("{");
-        sb.AppendLine("    private readonly IServiceProvider _sp;");
-        sb.AppendLine();
-        sb.Append("    public ").Append(DispatcherClassName).AppendLine("(IServiceProvider sp)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        _sp = sp;");
-        sb.AppendLine("    }");
-
         // Map action type FQN -> list of reducers that consume it (preserving declaration order).
         var byAction = new Dictionary<string, List<ReducerInfo>>(StringComparer.Ordinal);
         var actionOrder = new List<string>();
@@ -75,11 +82,48 @@ internal static class DispatcherEmitter
         var featureByState = new Dictionary<string, FeatureInfo>(StringComparer.Ordinal);
         foreach (var f in features) featureByState[f.FullyQualifiedName] = f;
 
+        // Two classes from one body: the one a Scoped or Singleton registration uses keeps the stores
+        // it resolves, the one a Transient registration uses resolves per dispatch. Choosing the
+        // class by lifetime keeps the registration a plain type registration.
+        EmitClass(sb, DispatcherClassName, cacheStores: true, actionOrder, byAction, featureByState);
+        sb.AppendLine();
+        EmitClass(sb, TransientDispatcherClassName, cacheStores: false, actionOrder, byAction, featureByState);
+        return sb.ToString();
+    }
+
+    private static void EmitClass(
+        StringBuilder sb,
+        string className,
+        bool cacheStores,
+        List<string> actionOrder,
+        Dictionary<string, List<ReducerInfo>> byAction,
+        Dictionary<string, FeatureInfo> featureByState)
+    {
+        sb.Append("internal sealed class ").Append(className).AppendLine(" : IDispatcher");
+        sb.AppendLine("{");
+        sb.AppendLine("    private readonly IServiceProvider _sp;");
+        sb.AppendLine();
+        sb.Append("    public ").Append(className).AppendLine("(IServiceProvider sp)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        _sp = sp;");
+        sb.AppendLine("    }");
+
+        var usedStores = new List<FeatureInfo>();
+        var usedStoreNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var actionFqn in actionOrder)
         {
             sb.AppendLine();
-            EmitConcreteOverload(sb, actionFqn, byAction[actionFqn], featureByState);
+            EmitConcreteOverload(sb, actionFqn, byAction[actionFqn], featureByState, usedStores, usedStoreNames);
         }
+
+        foreach (var feature in usedStores)
+        {
+            sb.AppendLine();
+            EmitStoreAccessor(sb, feature, cacheStores);
+        }
+
+        sb.AppendLine();
+        EmitFault(sb);
 
         // Interface entry point. Routes to the concrete overload for the supplied TAction via
         // a typeof-chain — for value-type TAction the JIT collapses this to a single direct
@@ -106,14 +150,16 @@ internal static class DispatcherEmitter
         sb.AppendLine("    }");
 
         sb.AppendLine("}");
-        return sb.ToString();
     }
+
 
     private static void EmitConcreteOverload(
         StringBuilder sb,
         string actionFqn,
         List<ReducerInfo> reducersForAction,
-        Dictionary<string, FeatureInfo> featureByState)
+        Dictionary<string, FeatureInfo> featureByState,
+        List<FeatureInfo> usedStores,
+        HashSet<string> usedStoreNames)
     {
         // Filter to reducers whose state-type matches a known feature; without a matching
         // FeatureInfo we can't resolve a store class name. Discovery already raises ZFLUX001
@@ -138,6 +184,11 @@ internal static class DispatcherEmitter
             return;
         }
 
+        foreach (var (_, feature) in matching)
+        {
+            if (usedStoreNames.Add(feature.StoreClassName)) usedStores.Add(feature);
+        }
+
         if (matching.Count == 1)
         {
             EmitSinglePath(sb, matching[0]);
@@ -151,50 +202,71 @@ internal static class DispatcherEmitter
 
     private static void EmitSinglePath(StringBuilder sb, (ReducerInfo Reducer, FeatureInfo Feature) pair)
     {
-        var storeClass = pair.Feature.StoreClassName;
-        var stateFqn = pair.Feature.FullyQualifiedName;
-        var storeVar = LocalNameFor(pair.Feature);
-
-        sb.Append("        var ").Append(storeVar).Append(" = (").Append(storeClass)
-          .Append(")_sp.GetRequiredService<IStore<").Append(stateFqn).AppendLine(">>();");
-        sb.Append("        return ").Append(storeVar).Append(".UpdateAsync(action, ");
+        sb.Append("        return ").Append(AccessorName(pair.Feature)).Append("().UpdateAsync(action, ");
         AppendReducerLambda(sb, pair.Reducer);
         sb.AppendLine(");");
     }
 
     private static void EmitFanOutPath(StringBuilder sb, List<(ReducerInfo Reducer, FeatureInfo Feature)> matching)
     {
-        // Build a single async-local helper. Sequential awaits keep the ValueTask boxing
-        // budget to zero on the all-sync path.
-        sb.AppendLine("        return Fan(_sp, action);");
-        sb.AppendLine();
-        sb.Append("        static async ValueTask Fan(IServiceProvider sp, ")
-          .Append(matching[0].Reducer.ActionTypeFqn)
-          .AppendLine(" action)");
+        // Synchronous: a store never suspends. The try keeps what the old async local did, an
+        // exception comes out as a faulted or canceled task and the features after it are skipped.
+        // The same feature can occur twice, from two reducer classes, and then it simply runs twice.
+        sb.AppendLine("        try");
         sb.AppendLine("        {");
-
-        // One local per reducer. Two can target features with the same bare name in different
-        // namespaces, or the same feature from two reducer classes, so a repeat gets a suffix.
-        var usedNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (reducer, feature) in matching)
         {
-            var storeClass = feature.StoreClassName;
-            var stateFqn = feature.FullyQualifiedName;
-            var storeVar = LocalNameFor(feature);
-            for (var suffix = 2; !usedNames.Add(storeVar); suffix++)
-            {
-                storeVar = LocalNameFor(feature) + "_" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            sb.Append("            var ").Append(storeVar).Append(" = (").Append(storeClass)
-              .Append(")sp.GetRequiredService<IStore<").Append(stateFqn).AppendLine(">>();");
-            sb.Append("            await ").Append(storeVar).Append(".UpdateAsync(action, ");
+            sb.Append("            ").Append(AccessorName(feature)).Append("().Update(action, ");
             AppendReducerLambda(sb, reducer);
-            sb.AppendLine(").ConfigureAwait(false);");
+            sb.AppendLine(");");
         }
-
+        sb.AppendLine("            return ValueTask.CompletedTask;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        catch (Exception ex)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            return Fault(ex);");
         sb.AppendLine("        }");
     }
+
+    /// <summary>
+    /// The store of <paramref name="feature"/>, kept in a field once resolved. When the dispatcher
+    /// was registered Transient it is not kept, see the class remarks. The field holds the same
+    /// instance whichever thread fills it, so two threads racing to fill it is harmless.
+    /// </summary>
+    private static void EmitStoreAccessor(StringBuilder sb, FeatureInfo feature, bool cacheStores)
+    {
+        var storeClass = feature.StoreClassName;
+        var resolve = "(" + storeClass + ")_sp.GetRequiredService<IStore<" + feature.FullyQualifiedName + ">>()";
+        if (!cacheStores)
+        {
+            sb.Append("    private ").Append(storeClass).Append(' ').Append(AccessorName(feature)).AppendLine("()");
+            sb.Append("        => ").Append(resolve).AppendLine(";");
+            return;
+        }
+
+        var field = "_" + storeClass;
+        sb.Append("    private ").Append(storeClass).Append("? ").Append(field).AppendLine(";");
+        sb.AppendLine();
+        sb.Append("    private ").Append(storeClass).Append(' ').Append(AccessorName(feature)).AppendLine("()");
+        sb.Append("        => ").Append(field).Append(" ??= ").Append(resolve).AppendLine(";");
+    }
+
+    /// <summary>
+    /// The task the old async fan-out returned for an exception: the exception rethrown inside an
+    /// async method that completed synchronously, so it keeps its stack and an
+    /// <see cref="System.OperationCanceledException"/> comes out canceled and any other faulted.
+    /// Only reached on a failure.
+    /// </summary>
+    private static void EmitFault(StringBuilder sb)
+    {
+        sb.AppendLine("    private static async ValueTask Fault(Exception exception)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        await ValueTask.CompletedTask.ConfigureAwait(false);");
+        sb.AppendLine("        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();");
+        sb.AppendLine("    }");
+    }
+
+    private static string AccessorName(FeatureInfo feature) => "Get" + feature.StoreClassName;
 
     /// <summary>
     /// Appends the reducer as a static lambda the store runs inside its atomic section. A
@@ -205,11 +277,4 @@ internal static class DispatcherEmitter
         sb.Append("static (s, a) => ")
           .Append(reducer.OwningTypeFqn).Append('.').Append(reducer.MethodName).Append("(s, a)");
     }
-
-    /// <summary>
-    /// Local variable name derived from the feature's bare type name, e.g.
-    /// <c>store_CounterState</c>. It is not unique on its own: the fan-out path adds a suffix
-    /// to a repeat within one method body.
-    /// </summary>
-    private static string LocalNameFor(FeatureInfo feature) => "store_" + feature.Name;
 }
