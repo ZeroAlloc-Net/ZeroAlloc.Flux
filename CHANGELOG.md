@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v2.0.2...v3.0.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* IDispatcher has a new abstract member. A hand-written IDispatcher must implement DispatchAsync<TAction>(TAction, CancellationToken).
+
+### Features
+
+* take a CancellationToken in IDispatcher.DispatchAsync ([cc0fdc6](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/commit/cc0fdc63b9b0489f3c6e7e145ebf6b58db26283d)), refs [#259](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/issues/259)
+
 ## [2.0.2](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v2.0.1...v2.0.2) (2026-12-12)
 
 
