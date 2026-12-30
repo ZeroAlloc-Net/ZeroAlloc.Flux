@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v3.0.0...v3.0.1) (2026-12-30)
+
+
+### Performance Improvements
+
+* read single-field struct state without a barrier and cache stores in the dispatcher ([#264](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/issues/264)) ([6a5155e](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/commit/6a5155e977c94ad57197e53a218dc4028b2c6f31))
+
 ## [3.0.0](https://github.com/ZeroAlloc-Net/ZeroAlloc.Flux/compare/v2.0.2...v3.0.0) (2026-12-18)
 
 
